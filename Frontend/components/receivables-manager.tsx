@@ -3,6 +3,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Check, ChevronDown, Pencil, Plus, Trash2, Users, X } from "lucide-react";
 import { Calendar } from "@/components/ui/calendar";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   addReceivable,
@@ -47,11 +57,13 @@ export function ReceivablesManager() {
   const [selectedPerson, setSelectedPerson] = useState("All");
   const [formData, setFormData] = useState(emptyForm);
   const [editing, setEditing] = useState<Receivable | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Receivable | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [personSuggestionsOpen, setPersonSuggestionsOpen] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
 
   const loadData = useCallback(async () => {
@@ -146,14 +158,23 @@ export function ReceivablesManager() {
     }
   }
 
-  async function handleDelete(entry: Receivable) {
-    if (!window.confirm(`Delete the ₹${entry.amount.toLocaleString()} receivable for ${entry.person}?`)) return;
+  function handleDelete(entry: Receivable) {
+    setPendingDelete(entry);
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete) return;
     setError("");
+    setDeleting(true);
     try {
-      await deleteReceivable(entry.id);
+      await deleteReceivable(pendingDelete.id);
+      setPendingDelete(null);
       await loadData();
     } catch (actionError) {
       setError(actionError instanceof Error ? actionError.message : "Could not delete receivable");
+      setPendingDelete(null);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -175,6 +196,40 @@ export function ReceivablesManager() {
       </div>
 
       {error && <p className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{error}</p>}
+
+      <AlertDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setPendingDelete(null);
+        }}
+      >
+        <AlertDialogContent className="border-border bg-card text-card-foreground">
+          <AlertDialogHeader>
+            <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+              <Trash2 className="h-5 w-5" />
+            </div>
+            <AlertDialogTitle>Delete this receivable?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDelete && (
+                <>This will permanently delete the ₹{pendingDelete.amount.toLocaleString()} receivable for {pendingDelete.person}.</>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Keep receivable</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleting}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deleting ? "Deleting..." : "Delete receivable"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {formOpen && (
         <section className="rounded-xl border border-border bg-card p-6 shadow-sm">
