@@ -69,6 +69,34 @@ CREATE TABLE IF NOT EXISTS budgets (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- Saved people and amounts owed to the account owner
+CREATE TABLE IF NOT EXISTS receivable_people (
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    user_id      INT            NOT NULL,
+    name         VARCHAR(100)   NOT NULL,
+    created_at   TIMESTAMP      DEFAULT CURRENT_TIMESTAMP,
+
+    UNIQUE KEY idx_receivable_person_user_name (user_id, name),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS receivables (
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    user_id      INT            NOT NULL,
+    person_id    INT            NOT NULL,
+    date         DATE           NOT NULL,
+    month        VARCHAR(10)    NOT NULL,
+    category     VARCHAR(50)    NOT NULL,
+    amount       DECIMAL(10, 2) NOT NULL CHECK (amount > 0),
+    is_paid      BOOLEAN        NOT NULL DEFAULT FALSE,
+    notes        TEXT           NULL,
+    created_at   TIMESTAMP      DEFAULT CURRENT_TIMESTAMP,
+
+    INDEX idx_receivables_user_date (user_id, date),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (person_id) REFERENCES receivable_people(id) ON DELETE CASCADE
+);
+
 -- ═══════════════════════════════════════════════════════════════
 -- NOTE: User creation / credential setup removed for security.
 -- Do NOT add production credentials (passwords, keys) into repository files.

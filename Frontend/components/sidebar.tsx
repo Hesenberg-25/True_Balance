@@ -10,6 +10,7 @@ import {
   Menu,
   X,
   Wallet,
+  Users,
   LogOut,
   Monitor,
   Moon,
@@ -25,6 +26,7 @@ const navItems = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/expenses", label: "Expenses", icon: Receipt },
   { href: "/budget", label: "Budget", icon: PiggyBank },
+  { href: "/receivables", label: "Receivables", icon: Users },
   { href: "/calculators", label: "Calculators", icon: Calculator },
 ];
 

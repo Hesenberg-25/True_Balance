@@ -159,6 +159,36 @@ def init_database():
                 )
             """)
 
+            person_id_definition = "INTEGER PRIMARY KEY AUTOINCREMENT" if USE_SQLITE else "SERIAL PRIMARY KEY"
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS receivable_people (
+                    id {person_id_definition},
+                    user_id INTEGER NOT NULL,
+                    name VARCHAR(100) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, name),
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+            """)
+
+            receivable_id_definition = "INTEGER PRIMARY KEY AUTOINCREMENT" if USE_SQLITE else "SERIAL PRIMARY KEY"
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS receivables (
+                    id {receivable_id_definition},
+                    user_id INTEGER NOT NULL,
+                    person_id INTEGER NOT NULL,
+                    date DATE NOT NULL,
+                    month VARCHAR(10) NOT NULL,
+                    category VARCHAR(50) NOT NULL,
+                    amount DECIMAL(10, 2) NOT NULL,
+                    is_paid BOOLEAN NOT NULL DEFAULT FALSE,
+                    notes TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    FOREIGN KEY (person_id) REFERENCES receivable_people(id) ON DELETE CASCADE
+                )
+            """)
+
             for column_definition in (
                 "reset_otp_hash VARCHAR(255)",
                 "reset_otp_expires_at TIMESTAMP",
@@ -457,6 +487,52 @@ def get_monthly_expense_logic(month_name: str, user_id: int) -> float:
         print(f"Error fetching monthly expenses: {e}")
         return 0.0
 
+
+def get_or_create_receivable_person(cursor, user_id: int, name: str) -> tuple[int, str]:
+    cursor.execute(
+        "SELECT id, name FROM receivable_people WHERE user_id = %s AND LOWER(name) = LOWER(%s)",
+        (user_id, name),
+    )
+    existing = cursor.fetchone()
+    if existing:
+        if isinstance(existing, dict):
+            return int(existing["id"]), existing["name"]
+        return int(existing[0]), existing[1]
+
+    if USE_SQLITE:
+        cursor.execute(
+            "INSERT INTO receivable_people (user_id, name) VALUES (%s, %s)",
+            (user_id, name),
+        )
+        return int(cursor.lastrowid), name
+
+    cursor.execute(
+        "INSERT INTO receivable_people (user_id, name) VALUES (%s, %s) RETURNING id",
+        (user_id, name),
+    )
+    return int(cursor.fetchone()[0]), name
+
+
+def validate_receivable_fields(person: str, category_name: str, amount: float, expense_date: str, notes: str):
+    normalized_person = person.strip()
+    if not normalized_person or len(normalized_person) > 100:
+        raise HTTPException(status_code=400, detail="Enter a person name of 1 to 100 characters")
+    if category_name not in CATEGORIES:
+        raise HTTPException(status_code=400, detail=f"Invalid category. Must be one of {CATEGORIES}")
+    if not math.isfinite(amount) or amount <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be greater than zero")
+    try:
+        receivable_day = date.fromisoformat(expense_date)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Enter a valid receivable date")
+    if receivable_day > date.today():
+        raise HTTPException(status_code=400, detail="Receivable date cannot be in the future")
+    normalized_notes = notes.strip() or None
+    if normalized_notes and len(normalized_notes) > 500:
+        raise HTTPException(status_code=400, detail="Notes must be 500 characters or fewer")
+    return normalized_person, receivable_day, normalized_notes
+
+
 @app.post("/api/expenses")
 async def add_expense_endpoint(category_name: str = Form(...), amount: float = Form(...), expense_date: str = Form(...), notes: str = Form(""), user: dict = Depends(get_current_user)):
     """Add expense to the database"""
@@ -610,6 +686,143 @@ async def update_expense_endpoint(expense_id: int, category_name: str = Form(...
             }
     except DB_ERRORS as e:
         raise HTTPException(status_code=500, detail=f"Error updating expense: {str(e)}")
+
+
+# ═══════════════════════════════════════════════════════════════
+# 2. RECEIVABLES MODULE
+# ═══════════════════════════════════════════════════════════════
+
+@app.get("/api/receivables/people")
+async def get_receivable_people(user: dict = Depends(get_current_user)):
+    with get_db_connection() as conn:
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        cursor.execute(
+            "SELECT name FROM receivable_people WHERE user_id = %s ORDER BY LOWER(name), name",
+            (user["id"],),
+        )
+        return [{"name": row["name"]} for row in cursor.fetchall()]
+
+
+@app.get("/api/receivables")
+async def get_receivables(user: dict = Depends(get_current_user)):
+    with get_db_connection() as conn:
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        cursor.execute(
+            """
+            SELECT r.id, p.name AS person, r.date, r.month, r.category, r.amount, r.is_paid, r.notes
+            FROM receivables r
+            JOIN receivable_people p ON p.id = r.person_id AND p.user_id = r.user_id
+            WHERE r.user_id = %s
+            ORDER BY r.date DESC, r.id DESC
+            """,
+            (user["id"],),
+        )
+        return [
+            {
+                "id": row["id"],
+                "person": row["person"],
+                "date": str(row["date"]),
+                "month": row["month"],
+                "category": row["category"],
+                "amount": float(row["amount"]),
+                "is_paid": bool(row["is_paid"]),
+                "notes": row["notes"] or "",
+            }
+            for row in cursor.fetchall()
+        ]
+
+
+@app.post("/api/receivables")
+async def add_receivable(
+    person: str = Form(...),
+    category_name: str = Form(...),
+    amount: float = Form(...),
+    expense_date: str = Form(...),
+    notes: str = Form(""),
+    user: dict = Depends(get_current_user),
+):
+    normalized_person, receivable_day, normalized_notes = validate_receivable_fields(
+        person, category_name, amount, expense_date, notes
+    )
+    month_name = MONTHS[receivable_day.month - 1]
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        person_id, _ = get_or_create_receivable_person(cursor, user["id"], normalized_person)
+        cursor.execute(
+            """
+            INSERT INTO receivables (user_id, person_id, date, month, category, amount, notes)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (user["id"], person_id, receivable_day, month_name, category_name, amount, normalized_notes),
+        )
+        conn.commit()
+        return {"status": "success", "message": "Receivable added"}
+
+
+@app.put("/api/receivables/{receivable_id}")
+async def update_receivable(
+    receivable_id: int,
+    person: str = Form(...),
+    category_name: str = Form(...),
+    amount: float = Form(...),
+    expense_date: str = Form(...),
+    notes: str = Form(""),
+    user: dict = Depends(get_current_user),
+):
+    normalized_person, receivable_day, normalized_notes = validate_receivable_fields(
+        person, category_name, amount, expense_date, notes
+    )
+    month_name = MONTHS[receivable_day.month - 1]
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id FROM receivables WHERE id = %s AND user_id = %s",
+            (receivable_id, user["id"]),
+        )
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="Receivable not found")
+        person_id, _ = get_or_create_receivable_person(cursor, user["id"], normalized_person)
+        cursor.execute(
+            """
+            UPDATE receivables
+            SET person_id = %s, date = %s, month = %s, category = %s, amount = %s, notes = %s
+            WHERE id = %s AND user_id = %s
+            """,
+            (
+                person_id, receivable_day, month_name, category_name, amount, normalized_notes,
+                receivable_id, user["id"],
+            ),
+        )
+        conn.commit()
+        return {"status": "success", "message": "Receivable updated"}
+
+
+@app.post("/api/receivables/{receivable_id}/mark-paid")
+async def mark_receivable_paid(receivable_id: int, user: dict = Depends(get_current_user)):
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE receivables SET is_paid = TRUE WHERE id = %s AND user_id = %s",
+            (receivable_id, user["id"]),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Receivable not found")
+        conn.commit()
+        return {"status": "success", "message": "Receivable marked as paid"}
+
+
+@app.delete("/api/receivables/{receivable_id}")
+async def delete_receivable(receivable_id: int, user: dict = Depends(get_current_user)):
+    with get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "DELETE FROM receivables WHERE id = %s AND user_id = %s",
+            (receivable_id, user["id"]),
+        )
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Receivable not found")
+        conn.commit()
+        return {"status": "success", "message": "Receivable deleted"}
 
 
 # ═══════════════════════════════════════════════════════════════

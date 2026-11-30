@@ -1,6 +1,11 @@
+const LOCAL_API_BASE_URL =
+  typeof window === 'undefined'
+    ? 'http://localhost:8000'
+    : `http://${window.location.hostname}:8000`;
+
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ||
-  (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:8000');
+  (process.env.NODE_ENV === 'production' ? '' : LOCAL_API_BASE_URL);
 
 export const CATEGORIES = ["Food", "Transport", "Household", "Education", "Health", "Utilities", "Other"] as const;
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
@@ -61,6 +66,17 @@ export interface Expense {
   Amount: number;
   Id: string;
   Notes: string;
+}
+
+export interface Receivable {
+  id: number;
+  person: string;
+  date: string;
+  month: string;
+  category: Category;
+  amount: number;
+  is_paid: boolean;
+  notes: string;
 }
 
 export interface BudgetCheck {
@@ -175,6 +191,96 @@ export async function deleteExpense(expenseId: string) {
 export async function getExpensesByCategory(category: Category) {
   const res = await apiFetch(`${API_BASE_URL}/api/expenses/category/${category}`);
   if (!res.ok) throw new Error('Failed to fetch category expenses');
+  return res.json();
+}
+
+// Receivables APIs
+export async function getReceivablePeople(): Promise<string[]> {
+  const res = await apiFetch(`${API_BASE_URL}/api/receivables/people`);
+  if (!res.ok) throw new Error('Failed to fetch people');
+  const people: { name: string }[] = await res.json();
+  return people.map(({ name }) => name);
+}
+
+export async function getReceivables(): Promise<Receivable[]> {
+  const res = await apiFetch(`${API_BASE_URL}/api/receivables`);
+  if (!res.ok) throw new Error('Failed to fetch receivables');
+  return res.json();
+}
+
+async function submitReceivable(
+  url: string,
+  method: 'POST' | 'PUT',
+  person: string,
+  category: Category,
+  amount: number,
+  receivableDate: string,
+  notes: string,
+) {
+  const formData = new FormData();
+  formData.append('person', person);
+  formData.append('category_name', category);
+  formData.append('amount', amount.toString());
+  formData.append('expense_date', receivableDate);
+  formData.append('notes', notes);
+  const res = await apiFetch(url, { method, body: formData });
+  if (!res.ok) {
+    const body = await res.json();
+    throw new Error(body.detail || 'Failed to save receivable');
+  }
+  return res.json();
+}
+
+export async function addReceivable(
+  person: string,
+  category: Category,
+  amount: number,
+  receivableDate: string,
+  notes: string,
+) {
+  return submitReceivable(
+    `${API_BASE_URL}/api/receivables`,
+    'POST',
+    person,
+    category,
+    amount,
+    receivableDate,
+    notes,
+  );
+}
+
+export async function updateReceivable(
+  receivableId: number,
+  person: string,
+  category: Category,
+  amount: number,
+  receivableDate: string,
+  notes: string,
+) {
+  return submitReceivable(
+    `${API_BASE_URL}/api/receivables/${receivableId}`,
+    'PUT',
+    person,
+    category,
+    amount,
+    receivableDate,
+    notes,
+  );
+}
+
+export async function markReceivablePaid(receivableId: number) {
+  const res = await apiFetch(`${API_BASE_URL}/api/receivables/${receivableId}/mark-paid`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw new Error('Failed to mark receivable as paid');
+  return res.json();
+}
+
+export async function deleteReceivable(receivableId: number) {
+  const res = await apiFetch(`${API_BASE_URL}/api/receivables/${receivableId}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw new Error('Failed to delete receivable');
   return res.json();
 }
 

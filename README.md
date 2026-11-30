@@ -109,6 +109,20 @@ Why this approach
 
 ---
 
+### Receivables
+- **Track money owed to you** by person, amount, date, and category
+- **Save people as you go**: enter a new name while adding a receivable; it is saved for future selection
+- **View balances**: see the total outstanding and the amount owed by each person
+- **Manage entries**: add, edit, delete, filter by person, and mark entries as paid
+- Each account has its own saved people and receivables
+
+Where it's implemented
+- Backend: `Backend/main.py` provides `/api/receivables` endpoints.
+- Frontend: `Frontend/app/receivables` and `Frontend/components/receivables-manager.tsx`.
+- Database: `receivable_people` stores reusable names and `receivables` stores entries.
+
+---
+
 ### Financial Calculators
 - **Simple Interest Calculator**n- **Compound Interest Calculator**
 - **Loan Amortization**
@@ -246,6 +260,14 @@ make dev-frontend    # Runs frontend
 - `POST /api/budgets` - Set/update monthly budget
 - `GET /api/budgets` - Get all budgets
 - `GET /api/budgets/check/{month_name}` - Check budget vs actual expenses
+
+### Receivables
+- `GET /api/receivables/people` - Get saved people for the current account
+- `GET /api/receivables` - Get the current account's receivables
+- `POST /api/receivables` - Add a receivable and save a new person if needed
+- `PUT /api/receivables/{receivable_id}` - Update a receivable
+- `POST /api/receivables/{receivable_id}/mark-paid` - Mark a receivable paid
+- `DELETE /api/receivables/{receivable_id}` - Delete a receivable
 
 ### Calculators
 - `POST /api/calculator/simple-interest` - Simple interest calculation
