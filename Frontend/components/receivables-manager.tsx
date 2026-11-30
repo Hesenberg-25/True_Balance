@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, Pencil, Plus, Trash2, Users, X } from "lucide-react";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   addReceivable,
   CATEGORIES,
@@ -19,6 +21,18 @@ function getToday() {
   return new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
+function parseReceivableDate(value: string) {
+  return new Date(`${value}T00:00:00`);
+}
+
+function formatReceivableDate(value: string) {
+  return parseReceivableDate(value).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 const emptyForm = () => ({
   person: "",
   category: "Food" as Category,
@@ -34,6 +48,8 @@ export function ReceivablesManager() {
   const [formData, setFormData] = useState(emptyForm);
   const [editing, setEditing] = useState<Receivable | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [personSuggestionsOpen, setPersonSuggestionsOpen] = useState(false);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -69,10 +85,16 @@ export function ReceivablesManager() {
     }
     return Array.from(totals.entries()).sort(([personA], [personB]) => personA.localeCompare(personB));
   }, [receivables]);
+  const matchingPeople = useMemo(() => {
+    const query = formData.person.trim().toLocaleLowerCase();
+    return people.filter((person) => !query || person.toLocaleLowerCase().includes(query));
+  }, [formData.person, people]);
 
   function startNewEntry() {
     setEditing(null);
     setFormData(emptyForm());
+    setPersonSuggestionsOpen(false);
+    setDatePickerOpen(false);
     setError("");
     setFormOpen(true);
   }
@@ -86,6 +108,8 @@ export function ReceivablesManager() {
       date: entry.date,
       notes: entry.notes,
     });
+    setPersonSuggestionsOpen(false);
+    setDatePickerOpen(false);
     setError("");
     setFormOpen(true);
   }
@@ -161,20 +185,51 @@ export function ReceivablesManager() {
             </button>
           </div>
           <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
-            <label className="text-sm font-medium">
+            <label className="block text-sm font-medium">
               Person
-              <input
-                required
-                maxLength={100}
-                list="receivable-people"
-                value={formData.person}
-                onChange={(event) => setFormData({ ...formData, person: event.target.value })}
-                placeholder="Choose a person or type a new name"
-                className="mt-2 w-full rounded-lg border border-border bg-input px-4 py-2.5"
-              />
-              <datalist id="receivable-people">
-                {people.map((person) => <option key={person} value={person} />)}
-              </datalist>
+              <div className="relative mt-2">
+                <input
+                  required
+                  maxLength={100}
+                  autoComplete="off"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={personSuggestionsOpen}
+                  aria-controls="receivable-people-options"
+                  value={formData.person}
+                  onFocus={() => setPersonSuggestionsOpen(true)}
+                  onBlur={() => window.setTimeout(() => setPersonSuggestionsOpen(false), 120)}
+                  onChange={(event) => {
+                    setFormData({ ...formData, person: event.target.value });
+                    setPersonSuggestionsOpen(true);
+                  }}
+                  placeholder="Choose a person or type a new name"
+                  className="w-full rounded-lg border border-border bg-input px-4 py-2.5"
+                />
+                {personSuggestionsOpen && matchingPeople.length > 0 && (
+                  <ul
+                    id="receivable-people-options"
+                    role="listbox"
+                    className="absolute inset-x-0 top-full z-50 mt-1 max-h-52 overflow-y-auto rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+                  >
+                    {matchingPeople.map((person) => (
+                      <li key={person} role="option" aria-selected={formData.person === person}>
+                        <button
+                          type="button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            setFormData({ ...formData, person });
+                            setPersonSuggestionsOpen(false);
+                          }}
+                          className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:outline-none"
+                        >
+                          {person}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
               <span className="mt-1 block text-xs font-normal text-muted-foreground">New names are saved as you add a receivable.</span>
             </label>
             <label className="text-sm font-medium">
@@ -200,17 +255,41 @@ export function ReceivablesManager() {
                 {CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
               </select>
             </label>
-            <label className="text-sm font-medium">
-              Date
-              <input
-                required
-                type="date"
-                max={getToday()}
-                value={formData.date}
-                onChange={(event) => setFormData({ ...formData, date: event.target.value })}
-                className="mt-2 w-full rounded-lg border border-border bg-input px-4 py-2.5"
-              />
-            </label>
+            <div className="text-sm font-medium">
+              <span className="block">Date</span>
+              <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`Choose date, currently ${formatReceivableDate(formData.date)}`}
+                    className="mt-2 inline-flex w-full items-center gap-3 rounded-lg border border-border bg-input px-4 py-2.5 text-left font-normal transition-colors hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring"
+                  >
+                    <CalendarDays className="h-5 w-5 shrink-0 text-primary" />
+                    <span className="flex-1">{formatReceivableDate(formData.date)}</span>
+                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-auto p-0">
+                  <Calendar
+                    mode="single"
+                    selected={parseReceivableDate(formData.date)}
+                    onSelect={(selectedDate) => {
+                      if (!selectedDate) return;
+                      const localDate = new Date(
+                        selectedDate.getTime() - selectedDate.getTimezoneOffset() * 60000,
+                      ).toISOString().slice(0, 10);
+                      setFormData({ ...formData, date: localDate });
+                      setDatePickerOpen(false);
+                    }}
+                    disabled={{ after: parseReceivableDate(getToday()) }}
+                    defaultMonth={parseReceivableDate(formData.date)}
+                    captionLayout="dropdown"
+                    fromYear={new Date().getFullYear() - 10}
+                    toYear={new Date().getFullYear()}
+                  />
+                </PopoverContent>
+              </Popover>
+            </div>
             <label className="text-sm font-medium sm:col-span-2">
               Note <span className="font-normal text-muted-foreground">(optional)</span>
               <textarea
